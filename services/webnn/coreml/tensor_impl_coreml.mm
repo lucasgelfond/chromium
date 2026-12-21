@@ -10,6 +10,7 @@
 #import <IOSurface/IOSurfaceRef.h>
 
 #include "base/apple/bridging.h"
+#include "base/apple/scoped_cftyperef.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
@@ -118,8 +119,8 @@ MLMultiArray* CreateMultiArrayBackedByIOSurface(OperandDescriptor descriptor) {
     (NSString*)kIOSurfacePixelFormat : @(kCVPixelFormatType_OneComponent16Half),
   };
 
-  IOSurfaceRef surface =
-      IOSurfaceCreate(base::apple::NSToCFPtrCast(iosurface_properties));
+  base::apple::ScopedCFTypeRef<IOSurfaceRef> surface(
+      IOSurfaceCreate(base::apple::NSToCFPtrCast(iosurface_properties)));
 
   if (!surface) {
     LOG(ERROR) << "[WebNN] Failed to allocate IOSurface.";
@@ -128,19 +129,20 @@ MLMultiArray* CreateMultiArrayBackedByIOSurface(OperandDescriptor descriptor) {
 
   // Zero-initialize the IOSurface. Calling IOSurfaceLock/IOSurfaceUnlock
   // appears to be sufficient. https://crbug.com/40455843#comment18
-  CHECK_EQ(IOSurfaceLock(surface, 0, NULL), KERN_SUCCESS);
-  CHECK_EQ(IOSurfaceUnlock(surface, 0, NULL), KERN_SUCCESS);
+  CHECK_EQ(IOSurfaceLock(surface.get(), 0, NULL), KERN_SUCCESS);
+  CHECK_EQ(IOSurfaceUnlock(surface.get(), 0, NULL), KERN_SUCCESS);
 
-  CVPixelBufferRef pixel_buffer = nil;
+  base::apple::ScopedCFTypeRef<CVPixelBufferRef> pixel_buffer;
   CVReturn pixel_buffer_result = CVPixelBufferCreateWithIOSurface(
-      kCFAllocatorDefault, surface,
-      /*pixelBufferAttributes=*/nil, &pixel_buffer);
+      kCFAllocatorDefault, surface.get(),
+      /*pixelBufferAttributes=*/nil, pixel_buffer.InitializeInto());
   if (pixel_buffer_result != kCVReturnSuccess) {
     LOG(ERROR) << "[WebNN] Failed to allocate tensor: " << pixel_buffer_result;
     return nil;
   }
 
-  return [[MLMultiArray alloc] initWithPixelBuffer:pixel_buffer shape:shape];
+  return [[MLMultiArray alloc] initWithPixelBuffer:pixel_buffer.get()
+                                             shape:shape];
 }
 
 }  // namespace
@@ -228,10 +230,10 @@ TensorImplCoreml::Create(
         "Invalid IOSurface: width and height doesn't match with tensor."));
   }
 
-  CVPixelBufferRef pixel_buffer = nullptr;
+  base::apple::ScopedCFTypeRef<CVPixelBufferRef> pixel_buffer;
   CVReturn pixel_buffer_result = CVPixelBufferCreateWithIOSurface(
       kCFAllocatorDefault, io_surface,
-      /*pixelBufferAttributes=*/nil, &pixel_buffer);
+      /*pixelBufferAttributes=*/nil, pixel_buffer.InitializeInto());
   if (pixel_buffer_result != kCVReturnSuccess) {
     LOG(ERROR) << "[WebNN] Failed to create pixel buffer from IOSurface: "
                << pixel_buffer_result;
@@ -241,7 +243,7 @@ TensorImplCoreml::Create(
   }
 
   MLMultiArray* multi_array =
-      [[MLMultiArray alloc] initWithPixelBuffer:pixel_buffer
+      [[MLMultiArray alloc] initWithPixelBuffer:pixel_buffer.get()
                                           shape:ShapeToNSArray(shape)];
   if (!multi_array) {
     return base::unexpected(mojom::Error::New(mojom::Error::Code::kUnknownError,
